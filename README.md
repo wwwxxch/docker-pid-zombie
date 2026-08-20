@@ -33,6 +33,17 @@ app.js (Node application)
 
 ## 1. Without init：看到 zombie
 
+### 要觀察什麼
+
+這個實驗回答：**launcher 結束後，外部 worker 由誰當 parent？worker 結束後有沒有被回收？**
+
+你要取得兩次 `inspect` 輸出：
+
+| 時間點                         | 關鍵輸出                       | 代表的事實                                   |
+| ------------------------------ | ------------------------------ | -------------------------------------------- |
+| launcher 已結束、worker 還活著 | `state=S name=sleep`、`ppid=1` | worker 已被 reparent 給 container PID 1。    |
+| worker 生命週期結束後          | `state=Z name=sleep`、`ppid=1` | worker 已結束，但 PID 1 沒有 `wait` 回收它。 |
+
 ### 1-1. Start the scenario
 
 選一組執行：
@@ -109,7 +120,27 @@ pid=<number> ppid=1 state=Z name=sleep
 
 worker 已結束，但 Node PID 1 沒有回收它們的 process-table entry；因此 zombie 與 PID 用量留下來。
 
+### 為什麼這能證明
+
+Linux 的 `State: Z` 只會出現在 **process 已經結束、但 parent 尚未 `wait`** 的情況。兩次輸出合起來排除了兩個其他解釋：
+
+- `state=S` 時的 `ppid=1` 排除「worker 仍由 launcher 管理」；launcher 已退出，worker 已交給 PID 1。
+- `state=Z` 時的 `ppid=1` 排除「worker 只是還在執行」；它已結束，但 Node PID 1 沒有回收它的 exit status。
+
+因此這個實驗證明：**這個 container 的 Node PID 1 會留下 orphan worker 的 zombie entry。**
+
 ## 2. With init：確認 tini 回收 zombie
+
+### 要觀察什麼
+
+這是實驗 1 的對照組。image、worker 數量、worker 存活時間、`pids_limit` 都相同；唯一改變是 Compose 的 `init: true`。
+
+你要確認：
+
+```text
+pid1.cmdline=/sbin/docker-init ...
+zombies=0
+```
 
 先停止並移除 `without-init`，再啟動有 `init: true` 的 service。`rm -s -f` 只處理指定 service，不會嘗試移除 network。
 
@@ -148,7 +179,28 @@ zombies=0
 
 這次 `tini` 是 PID 1。launcher 結束後，worker 被 reparent 到 tini；worker 結束後，tini 立即 `wait` 並回收它。
 
+### 為什麼這能證明
+
+與實驗 1 相比，唯一影響 reaping 責任的變因是 PID 1：
+
+```text
+without-init: Node is PID 1     → zombies=24
+with-init:    tini is PID 1     → zombies=0
+```
+
+同一組 worker 都會先失去 launcher parent，再於 30 秒後結束。差異只出現在 PID 1 是否是 tini，所以這個對照證明：**`init: true` 讓 Docker 的 tini 回收 orphan worker，阻止 zombie PID 累積。**
+
 ## 3. Saturation：受控地碰到 PID limit
+
+### 要觀察什麼
+
+這個實驗回答：**當 PID quota 已滿，新的 process 會發生什麼事？**
+
+它一次要求 96 個 worker，但 container 的 `pids.max=64`。重點不是觀察 zombie 數量，而是觀察：
+
+```text
+worker spawn failed: ... code=EAGAIN ...
+```
 
 這個 scenario 會故意讓 64 個 PID 都被用完。不要執行 `exec`，因為 container 可能沒有空間建立 inspection process；只看 host 的 log。
 
@@ -172,7 +224,12 @@ docker compose -f docker-compose-long.yaml logs -f saturation
 worker spawn failed: ... code=EAGAIN ...
 ```
 
-`EAGAIN` 表示 kernel 因為 cgroup 的 PID limit 已滿，拒絕建立新的 process。整個實驗都結束後，才執行下一節的 full cleanup。
+### 為什麼這能證明
+
+`spawn /bin/sleep EAGAIN` 是 Node 從 Linux kernel 收到的建立 process 失敗結果。
+在這個設定了 `pids_limit` 的實驗中，它證明 cgroup 的 PID/task 用量達到 pids.max 時，kernel 會拒絕建立新的 process，也就是如果主程式想要再新增 child process 會失敗，使原有功能故障
+
+實驗 3 不證明 zombie 是怎麼累積的；那是實驗 1、2 的工作。它只證明 PID/task 用量達到 `pids.max` 後會出現的失敗結果。
 
 ```sh
 # compose.yaml
