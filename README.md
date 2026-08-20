@@ -173,7 +173,7 @@ docker compose -f docker-compose-long.yaml exec -T with-init node src/inspect.js
 預期：
 
 ```text
-pid1.cmdline=/sbin/docker-init -- docker-entrypoint.sh node src/app.js
+pid1.cmdline=/sbin/docker-init -- ...
 zombies=0
 ```
 
@@ -202,7 +202,7 @@ with-init:    tini is PID 1     → zombies=0
 worker spawn failed: ... code=EAGAIN ...
 ```
 
-這個 scenario 會故意讓 64 個 PID 都被用完。不要執行 `exec`，因為 container 可能沒有空間建立 inspection process；只看 host 的 log。
+這個 scenario 會故意讓 PID/task 用量達到 `pids.max`。不要執行 `exec`，因為 container 可能沒有空間建立 inspection process；只看 host 的 log。
 
 ```sh
 # compose.yaml
@@ -227,19 +227,12 @@ worker spawn failed: ... code=EAGAIN ...
 ### 為什麼這能證明
 
 `spawn /bin/sleep EAGAIN` 是 Node 從 Linux kernel 收到的建立 process 失敗結果。
-在這個設定了 `pids_limit` 的實驗中，它證明 cgroup 的 PID/task 用量達到 pids.max 時，kernel 會拒絕建立新的 process，也就是如果主程式想要再新增 child process 會失敗，使原有功能故障
+
+在這個設定了 `pids_limit` 的實驗中，它證明 cgroup 的 PID/task 用量達到 `pids.max` 時，kernel 會拒絕建立新的 process。
+
+也就是主程式若想再新增 child process 或 thread，就會失敗，進而使依賴它的功能故障。
 
 實驗 3 不證明 zombie 是怎麼累積的；那是實驗 1、2 的工作。它只證明 PID/task 用量達到 `pids.max` 後會出現的失敗結果。
-
-```sh
-# compose.yaml
-docker compose down --remove-orphans
-```
-
-```sh
-# docker-compose-long.yaml
-docker compose -f docker-compose-long.yaml down --remove-orphans
-```
 
 ## Reading the result
 
