@@ -1,0 +1,32 @@
+name: docker-pid-zombie
+
+x-demo-common: &demo-common
+  build:
+    context: .
+  pids_limit: ${PIDS_LIMIT:-64}
+  mem_limit: 128m
+  restart: "no"
+  environment:
+    WORKER_COUNT: ${WORKER_COUNT:-24}
+    WORKER_LIFETIME_MS: ${WORKER_LIFETIME_MS:-30000}
+    LAUNCHER_EXIT_DELAY_MS: ${LAUNCHER_EXIT_DELAY_MS:-100}
+
+services:
+  without-init:
+    <<: *demo-common
+    profiles: ["without-init"]
+    init: false
+
+  with-init:
+    <<: *demo-common
+    profiles: ["with-init"]
+    init: true
+
+  saturation:
+    <<: *demo-common
+    profiles: ["saturation"]
+    init: false
+    environment:
+      WORKER_COUNT: ${SATURATION_WORKER_COUNT:-96}
+      WORKER_LIFETIME_MS: ${WORKER_LIFETIME_MS:-30000}
+      LAUNCHER_EXIT_DELAY_MS: ${LAUNCHER_EXIT_DELAY_MS:-100}

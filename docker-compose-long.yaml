@@ -1,0 +1,64 @@
+name: docker-pid-zombie
+
+services:
+  without-init:
+    # Enable this service with: --profile without-init
+    profiles:
+      - without-init
+    # Build the Node 22 image defined in this folder.
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # Container-level PID/task limit. Threads count too.
+    pids_limit: ${PIDS_LIMIT:-64}
+    # Container-level memory limit.
+    mem_limit: 128m
+    # Keep stopped containers stopped so failures remain visible.
+    restart: "no"
+    # Node app is PID 1. It does not receive Docker's tini reaper.
+    init: false
+    environment:
+      # Number of lightweight /bin/sleep workers launched by launcher.js.
+      WORKER_COUNT: ${WORKER_COUNT:-24}
+      # Keep workers alive for 30 seconds, leaving time to inspect PPID changes.
+      WORKER_LIFETIME_MS: ${WORKER_LIFETIME_MS:-30000}
+      # launcher.js exits shortly after it has spawned all workers.
+      LAUNCHER_EXIT_DELAY_MS: ${LAUNCHER_EXIT_DELAY_MS:-100}
+
+  with-init:
+    # Enable this service with: --profile with-init
+    profiles:
+      - with-init
+    # This image is intentionally identical to without-init.
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # Use the same resource limits for a meaningful comparison.
+    pids_limit: ${PIDS_LIMIT:-64}
+    mem_limit: 128m
+    restart: "no"
+    # Docker starts tini as PID 1; the Node app becomes tini's child.
+    init: true
+    environment:
+      WORKER_COUNT: ${WORKER_COUNT:-24}
+      WORKER_LIFETIME_MS: ${WORKER_LIFETIME_MS:-30000}
+      LAUNCHER_EXIT_DELAY_MS: ${LAUNCHER_EXIT_DELAY_MS:-100}
+
+  saturation:
+    # Enable this service with: --profile saturation
+    profiles:
+      - saturation
+    # Use the same image and limits, but request too many workers on purpose.
+    build:
+      context: .
+      dockerfile: Dockerfile
+    pids_limit: ${PIDS_LIMIT:-64}
+    mem_limit: 128m
+    restart: "no"
+    # Node remains PID 1 so exited workers occupy the quota as zombies.
+    init: false
+    environment:
+      # More than 64 workers guarantees a controlled EAGAIN failure.
+      WORKER_COUNT: ${SATURATION_WORKER_COUNT:-96}
+      WORKER_LIFETIME_MS: ${WORKER_LIFETIME_MS:-30000}
+      LAUNCHER_EXIT_DELAY_MS: ${LAUNCHER_EXIT_DELAY_MS:-100}
