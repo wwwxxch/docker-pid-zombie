@@ -17,15 +17,16 @@ app.js (Node application)
 - Docker Desktop 已啟動
 - Docker Compose v2
 
-預設每次實驗約 30 秒。所有 service 都限制為 `pids_limit: 64`、`mem_limit: 128m`；限制只套用在 Docker Desktop 的 Linux VM 內的 demo container，不會耗盡 macOS host PID。
+預設每次實驗約 30 秒。所有 service 都限制為 `pids_limit: 64`、`mem_limit: 128m`；限制只套用在 Docker Desktop 的 Linux VM 內的 demo container，不會耗盡 macOS host PID
+準備 3 個 terminal window
 
 ## Choose one Compose file
 
 整次實驗只選其中一份檔案，不要混用指令。
 
-| File | Command prefix |
-|---|---|
-| `compose.yaml` | `docker compose` |
+| File                       | Command prefix                               |
+| -------------------------- | -------------------------------------------- |
+| `compose.yaml`             | `docker compose`                             |
 | `docker-compose-long.yaml` | `docker compose -f docker-compose-long.yaml` |
 
 以下每一步都同時列出兩種完整指令。
@@ -38,13 +39,11 @@ app.js (Node application)
 
 ```sh
 # compose.yaml
-docker compose down --remove-orphans
 docker compose --profile without-init up --build --force-recreate -d
 ```
 
 ```sh
 # docker-compose-long.yaml
-docker compose -f docker-compose-long.yaml down --remove-orphans
 docker compose -f docker-compose-long.yaml --profile without-init up --build --force-recreate -d
 ```
 
@@ -112,18 +111,18 @@ worker 已結束，但 Node PID 1 沒有回收它們的 process-table entry；�
 
 ## 2. With init：確認 tini 回收 zombie
 
-先停止上一個 scenario，再啟動有 `init: true` 的 service：
+先停止並移除 `without-init`，再啟動有 `init: true` 的 service。`rm -s -f` 只處理指定 service，不會嘗試移除 network。
 
 ```sh
 # compose.yaml
-docker compose down --remove-orphans
+docker compose --profile without-init rm -s -f without-init
 docker compose --profile with-init up --build --force-recreate -d
 docker compose logs -f with-init
 ```
 
 ```sh
 # docker-compose-long.yaml
-docker compose -f docker-compose-long.yaml down --remove-orphans
+docker compose -f docker-compose-long.yaml --profile without-init rm -s -f without-init
 docker compose -f docker-compose-long.yaml --profile with-init up --build --force-recreate -d
 docker compose -f docker-compose-long.yaml logs -f with-init
 ```
@@ -155,14 +154,14 @@ zombies=0
 
 ```sh
 # compose.yaml
-docker compose down --remove-orphans
+docker compose --profile with-init rm -s -f with-init
 docker compose --profile saturation up --build --force-recreate -d
 docker compose logs -f saturation
 ```
 
 ```sh
 # docker-compose-long.yaml
-docker compose -f docker-compose-long.yaml down --remove-orphans
+docker compose -f docker-compose-long.yaml --profile with-init rm -s -f with-init
 docker compose -f docker-compose-long.yaml --profile saturation up --build --force-recreate -d
 docker compose -f docker-compose-long.yaml logs -f saturation
 ```
@@ -173,7 +172,7 @@ docker compose -f docker-compose-long.yaml logs -f saturation
 worker spawn failed: ... code=EAGAIN ...
 ```
 
-`EAGAIN` 表示 kernel 因為 cgroup 的 PID limit 已滿，拒絕建立新的 process。結束後選一組清理：
+`EAGAIN` 表示 kernel 因為 cgroup 的 PID limit 已滿，拒絕建立新的 process。整個實驗都結束後，才執行下一節的 full cleanup。
 
 ```sh
 # compose.yaml
@@ -195,3 +194,23 @@ docker compose -f docker-compose-long.yaml down --remove-orphans
 - `processes`：lab process 的 PID、PPID、state。
 
 `docker compose exec` 會暫時建立一個 process，所以 `pids.current` 會稍高；`zombies` 不受影響。
+
+## Clean up all demo containers
+
+實驗結束時，啟用全部 profile 再執行一次 `down`。它會停止並移除 `without-init`、`with-init`、`saturation` 與它們使用的 network。
+
+```sh
+# compose.yaml
+docker compose --profile without-init --profile with-init --profile saturation down --remove-orphans
+```
+
+```sh
+# docker-compose-long.yaml
+docker compose -f docker-compose-long.yaml --profile without-init --profile with-init --profile saturation down --remove-orphans
+```
+
+如果 Docker 仍顯示 `Network ... Resource is still in use`，先列出還連著該 network 的 container；不要直接刪除 network。
+
+```sh
+docker ps -a --filter network=docker-pid-zombie_default
+```
